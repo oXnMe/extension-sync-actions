@@ -2,7 +2,7 @@ name: Sync & Publish Chrome Extensions
 
 on:
   schedule:
-    - cron: 0 15 * * *
+    - cron: 39 15 * * *
   workflow_dispatch:
 
 permissions:
@@ -158,8 +158,12 @@ jobs:
 
           echo "==== 克隆上游仓库 ===="
           git clone $UPSTREAM_REPO target-ext2
-          UPSTREAM_VER=$(jq -r '.version' target-ext2/manifest.json)
-          echo "Upstream version: $UPSTREAM_VER"
+          MANIFEST_VER=$(jq -r '.version' target-ext2/manifest.json)
+          # 上游只在 commit message 里标 1.0.x，manifest.json 的 version 始终是 1.0，
+          # 这里用上游 commit 总数作为补丁号，上游每有新提交版本号就自动递增
+          COMMIT_COUNT=$(git -C target-ext2 rev-list --count HEAD)
+          UPSTREAM_VER="${MANIFEST_VER}.${COMMIT_COUNT}"
+          echo "Manifest version: $MANIFEST_VER, commits: $COMMIT_COUNT => Upstream version: $UPSTREAM_VER"
 
           ACCESS_TOKEN=$(curl -s -X POST \
             -d "client_id=$CLIENT_ID" \
@@ -213,6 +217,9 @@ jobs:
             echo "检测到新版本 $UPSTREAM_VER，准备打包上传..."
 
             cd target-ext2
+            # 把推导出的版本号写回 manifest.json，商店校验的是 zip 内的 version
+            jq --arg v "$UPSTREAM_VER" '.version = $v' manifest.json > tmp.json && mv tmp.json manifest.json
+            echo "==== 已改写 manifest.json 版本为 $UPSTREAM_VER ===="
             zip -rq ../ext2.zip . -x "*.git*" ".gitignore" "README.md" "README_zh.md"
             cd ..
 
