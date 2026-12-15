@@ -16,11 +16,11 @@
 ## 📊 同步状态
 
 <!-- SYNC_STATUS_START -->
-> 🕐 最后检查时间：2026-12-14 13:31 (UTC+8)
+> 🕐 最后检查时间：2026-12-15 14:37 (UTC+8)
 
 | 扩展名称 | 上游版本 | 商店已发布版本 | 商店提交版本 | 状态 |
 | :--- | :--- | :--- | :--- | :--- |
 | [Tree Style History](https://chromewebstore.google.com/detail/khcenbpnhbeplojhaolbpldmoppicold) | `3.3.2` | `3.3.2` | `3.3.2` | ✅ 已发布最新版 |
-| [TabulaBili (初见哔哩)](https://chromewebstore.google.com/detail/hjknablinpkpajdhjboogodgkpggffog) | `1.0` | `1.0` | `1.0` | ✅ 已发布最新版 |
+| [TabulaBili (初见哔哩)](https://chromewebstore.google.com/detail/hjknablinpkpajdhjboogodgkpggffog) | `1.0.4` | `1.0` | `1.0` | 🚀 本次已提交审核 |
 <!-- SYNC_STATUS_END -->
 
