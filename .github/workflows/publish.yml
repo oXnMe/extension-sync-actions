@@ -160,10 +160,29 @@ jobs:
           git clone $UPSTREAM_REPO target-ext2
           MANIFEST_VER=$(jq -r '.version' target-ext2/manifest.json)
           # 上游只在 commit message 里标 1.0.x，manifest.json 的 version 始终是 1.0，
-          # 这里用上游 commit 总数作为补丁号，上游每有新提交版本号就自动递增
-          COMMIT_COUNT=$(git -C target-ext2 rev-list --count HEAD)
-          UPSTREAM_VER="${MANIFEST_VER}.${COMMIT_COUNT}"
-          echo "Manifest version: $MANIFEST_VER, commits: $COMMIT_COUNT => Upstream version: $UPSTREAM_VER"
+          # 补丁号不再按 commit 总数，而是按「会打进扩展包的文件」指纹变化递增：
+          # README/LICENSE/*.md/.gitignore 这类非打包文件的改动不产生新版本。
+          RUNTIME_FP=$(git -C target-ext2 ls-files -s | grep -vE $'\t(README[^/]*|LICENSE[^/]*|.*\.md|\.gitignore)$' | shasum -a 256 | awk '{print $1}')
+          UPSTREAM_SHA=$(git -C target-ext2 rev-parse --short HEAD)
+          STATE_FILE=.sync-state/tabulabili.json
+          LAST_BUILD=$(jq -r '.build // empty' "$STATE_FILE" 2>/dev/null || true)
+          LAST_FP=$(jq -r '.fingerprint // empty' "$STATE_FILE" 2>/dev/null || true)
+          if [ -z "$LAST_BUILD" ] || [ -z "$LAST_FP" ]; then
+            echo "Error: 缺少状态文件 $STATE_FILE，无法判断上游扩展文件是否变化。"
+            write_row "❌ 状态文件缺失"
+            exit 1
+          fi
+          if [ "$RUNTIME_FP" == "$LAST_FP" ]; then
+            RUNTIME_CHANGED=false
+            NEW_BUILD="$LAST_BUILD"
+            echo "上游扩展文件未变化（仅 README/LICENSE 等非打包文件改动），沿用补丁号 $NEW_BUILD"
+          else
+            RUNTIME_CHANGED=true
+            NEW_BUILD=$((LAST_BUILD + 1))
+            echo "上游扩展文件有变化（$UPSTREAM_SHA），补丁号 $LAST_BUILD -> $NEW_BUILD"
+          fi
+          UPSTREAM_VER="${MANIFEST_VER}.${NEW_BUILD}"
+          echo "Manifest version: $MANIFEST_VER, build: $NEW_BUILD, runtime_changed: $RUNTIME_CHANGED => Upstream version: $UPSTREAM_VER"
 
           ACCESS_TOKEN=$(curl -s -X POST \
             -d "client_id=$CLIENT_ID" \
@@ -205,7 +224,10 @@ jobs:
               write_row "🚀 草稿已补交审核"
             else
               echo "$PUBLISH_OUT"
-              if echo "$PUBLISH_OUT" | grep -qiE 'pending|in.?review|under.?review|already'; then
+              if [ "$RUNTIME_CHANGED" != "true" ]; then
+                echo "上游扩展文件无变化，该版本已在商店流程中，跳过。"
+                write_row "🕑 审核中"
+              elif echo "$PUBLISH_OUT" | grep -qiE 'pending|in.?review|under.?review|already'; then
                 echo "该版本已在审核队列中，无需操作。"
                 write_row "🕑 审核中"
               else
@@ -213,6 +235,9 @@ jobs:
                 write_row "⚠️ 草稿未提审，需手动处理"
               fi
             fi
+          elif [ "$RUNTIME_CHANGED" != "true" ]; then
+            echo "上游仅改动了 README/LICENSE 等不打包文件，不提交新版本。"
+            write_row "⏭️ 上游仅文档/License 改动，跳过"
           else
             echo "检测到新版本 $UPSTREAM_VER，准备打包上传..."
 
@@ -228,6 +253,14 @@ jobs:
               --source ext2.zip \
               --extension-id $EXT_ID \
               --auto-publish; then
+              echo "==== 更新同步状态文件 ===="
+              mkdir -p .sync-state
+              jq -n --argjson build "$NEW_BUILD" \
+                    --arg version "$UPSTREAM_VER" \
+                    --arg fingerprint "$RUNTIME_FP" \
+                    --arg upstream_commit "$UPSTREAM_SHA" \
+                    '{build: $build, version: $version, fingerprint: $fingerprint, upstream_commit: $upstream_commit}' > "$STATE_FILE"
+              echo "build=$NEW_BUILD version=$UPSTREAM_VER commit=$UPSTREAM_SHA fingerprint=$RUNTIME_FP"
               write_row "🚀 本次已提交审核"
 
               echo "==== 发送通知 ===="
@@ -278,12 +311,12 @@ jobs:
           ' README.md > /tmp/README.new && mv /tmp/README.new README.md
 
           echo "==== 提交变更 ===="
-          if git diff --quiet README.md; then
-            echo "README 无任何变化，跳过提交。"
+          if git diff --quiet -- README.md .sync-state; then
+            echo "README 与同步状态文件均无变化，跳过提交。"
           else
             git config user.name "github-actions[bot]"
             git config user.email "github-actions[bot]@users.noreply.github.com"
-            git add README.md
+            git add README.md .sync-state
             git commit -m "chore: 更新扩展同步状态 [skip ci]"
             git push
           fi
